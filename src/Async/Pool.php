@@ -6,6 +6,7 @@ namespace MonkeysLegion\HttpClient\Async;
 use MonkeysLegion\HttpClient\Contracts\TransportInterface;
 use MonkeysLegion\HttpClient\DTO\HttpResponse;
 use MonkeysLegion\HttpClient\DTO\RequestContext;
+use MonkeysLegion\HttpClient\Transport\CurlTransport;
 
 /**
  * MonkeysLegion Framework — HTTP Client Package
@@ -39,8 +40,8 @@ final class Pool
             return [];
         }
 
-        // If concurrency is 1 or transport isn't cURL-based, fall back to sequential
-        if ($concurrency <= 1) {
+        // The cURL multi path bypasses send(); only use it for the native transport.
+        if ($concurrency <= 1 || !$transport instanceof CurlTransport) {
             return self::sendSequential($transport, $requests);
         }
 

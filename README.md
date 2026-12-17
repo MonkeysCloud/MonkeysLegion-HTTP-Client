@@ -13,6 +13,7 @@ Enterprise outbound HTTP client for MonkeysLegion: fluent API, cURL transport wi
 | **PSR-18 Bridge** | Bidirectional: use as PSR-18 client or wrap any PSR-18 as transport |
 | **Async Pool** | Concurrent `curl_multi_*` requests with configurable concurrency |
 | **Mock Transport** | Queued responses + request history for testing |
+| **HTTP Cassettes** | Explicit recording and deterministic offline replay |
 | **Event System** | RequestSending, ResponseReceived, RequestFailed, RetryAttempted |
 | **PHPStan Level 9** | Full static analysis compliance, 0 errors |
 
@@ -204,6 +205,8 @@ $responses = Pool::send($transport, $requests, concurrency: 5);
 // Returns list<HttpResponse> in same order as requests
 ```
 
+Non-cURL transports (including mocks and cassettes) use their own `send()` sequentially, even when a higher concurrency is requested.
+
 ## Testing
 
 ```php
@@ -221,6 +224,30 @@ assert($response->get('name') === 'Test');
 assert($mock->requestCount() === 1);
 assert($mock->assertSent('/users'));
 ```
+
+### Offline HTTP cassettes
+
+```php
+use MonkeysLegion\HttpClient\HttpClient;
+use MonkeysLegion\HttpClient\Transport\CassetteTransport;
+use MonkeysLegion\HttpClient\Transport\MockTransport;
+
+$mock = (new MockTransport())->enqueueJson(['id' => 1], statusCode: 201);
+$recording = CassetteTransport::record($mock);
+(new HttpClient(transport: $recording))->post('https://example.test/users');
+$json = $recording->toJson(); // Save to a trusted local fixture if needed.
+
+$offline = new HttpClient(transport: CassetteTransport::replay($json));
+$response = $offline->post('https://example.test/users');
+assert($response->statusCode === 201);
+assert($response->body === ''); // Bodies are absent by default.
+```
+
+- Recording explicitly calls the supplied transport and returns its original response. Use mocks for offline recording; supplying a live transport can perform real requests. Thrown transport failures are not recorded.
+- Replay takes JSON **contents**, not a path or URL. It has no delegate, never falls back to the network or follows redirects, and throws `CassetteException` on invalid fixtures, misses or exhaustion. It consumes responses FIFO **per key**; create a fresh replay for another run. This does not suppress side effects in application code or middleware outside the transport.
+- Keys are SHA-256 digests of method, normalized scheme/host/port, and exact path. URL user info, query strings and fragments, request headers, bodies, options and metadata do not participate. Requests differing only in those fields share a FIFO; use separate fixtures if they must be distinguished. Relative paths do not match absolute URLs. The digest is not encryption and predictable hosts/paths can be guessed: use synthetic URLs and do not put secrets in hostnames or paths.
+- Fixtures omit all headers, request bodies and timing. Replayed responses have empty headers and zero duration. For a test that needs a response body, pass `captureBody: static fn (HttpResponse $response): string => ...` to `record()` (`HttpResponse` is in `MonkeysLegion\HttpClient\DTO`) and return only bytes intended for the fixture. Base64 preserves binary data; it does not redact or encrypt it. Never capture unreviewed bodies or commit secret-bearing fixtures.
+- Version 1 fixtures are in memory, intended for small, trusted, single-process tests. File persistence, access control and sharing are the caller's responsibility.
 
 ## Configuration
 
